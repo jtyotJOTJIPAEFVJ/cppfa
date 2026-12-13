@@ -2,8 +2,11 @@
 # bundled, and copies it over an installed pyfa.
 #
 # Usage (from anywhere):
-#   powershell -ExecutionPolicy Bypass -File scripts\build_pyfa.ps1 (-PyfaInstall <pyfa dir> | -NoCopy) [-Zip]
+#   powershell -ExecutionPolicy Bypass -File scripts\build_pyfa.ps1 (-PyfaInstall <pyfa dir> | -NoCopy) [-Zip] [-Clean]
 # There is no default install: a dev build only goes over a pyfa that is named.
+# PyInstaller keeps its caches between builds (build\, and its binary dependency cache under
+# %LOCALAPPDATA%\pyinstaller), which saves about half its time; -Clean starts from scratch
+# (after upgrading PyInstaller or its hooks, or if a build behaves oddly).
 # -Zip also packs dist\pyfa into dist\pyfa-<version>-cppfa-win64.zip (a portable pyfa, for a
 # GitHub release), version from version.yml.
 #
@@ -13,7 +16,8 @@
 param(
     [string]$PyfaInstall,
     [switch]$NoCopy,
-    [switch]$Zip
+    [switch]$Zip,
+    [switch]$Clean
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,10 +30,13 @@ if (-not $NoCopy) {
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
+$buildClock = [Diagnostics.Stopwatch]::StartNew()
 function Invoke-Step([string]$what, [scriptblock]$cmd) {
     Write-Host "== $what"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     & $cmd
     if ($LASTEXITCODE -ne 0) { throw "$what failed with exit code $LASTEXITCODE" }
+    Write-Host ("== {0}: {1:N0} s" -f $what, $clock.Elapsed.TotalSeconds)
 }
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) { throw 'uv not found on PATH' }
@@ -43,7 +50,9 @@ Invoke-Step 'Compile language files' { uv run --no-sync python scripts/compile_l
 if (-not (Test-Path 'eve.db')) {
     Invoke-Step 'Build eve.db' { uv run --no-sync python db_update.py }
 }
-Invoke-Step 'PyInstaller' { uv run --no-sync python -m PyInstaller --clean -y pyfa.spec }
+$pyinstallerArgs = @('-y', 'pyfa.spec')
+if ($Clean) { $pyinstallerArgs = @('--clean') + $pyinstallerArgs }
+Invoke-Step 'PyInstaller' { uv run --no-sync python -m PyInstaller @pyinstallerArgs }
 # See pyfa-org/pyfa#1622
 Copy-Item 'dist_assets\win\pyfa.exe.manifest' 'dist\pyfa\' -Force
 
@@ -57,7 +66,10 @@ if ($Zip) {
     Invoke-Step 'Zip' { & (Join-Path $env:SystemRoot 'System32\tar.exe') -a -c -f $zipPath -C dist pyfa }
 }
 
-if ($NoCopy) { return }
+if ($NoCopy) {
+    Write-Host ("Built in {0:N0} s" -f $buildClock.Elapsed.TotalSeconds)
+    return
+}
 
 if (Get-Process pyfa -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$PyfaInstall\*" }) {
     throw "pyfa is running from $PyfaInstall; close it first"
@@ -68,3 +80,4 @@ robocopy 'dist\pyfa' $PyfaInstall /E /NFL /NDL /NJH /NP /R:2 /W:2
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
 $global:LASTEXITCODE = 0
 Write-Host "Copied pyfa to $PyfaInstall"
+Write-Host ("Built in {0:N0} s" -f $buildClock.Elapsed.TotalSeconds)
