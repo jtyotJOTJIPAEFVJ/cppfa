@@ -184,7 +184,8 @@ class ProjectedView(d.Display):
         fit = sFit.getFit(activeFitID)
         # pyfalog.debug('ProjectedView::fitChanged: {}', repr(fit))
 
-        self.Parent.Parent.DisablePage(self, not fit or fit.isStructure)
+        # The tab page is ProjectedPanel
+        self.Parent.Parent.Parent.DisablePage(self.Parent, not fit or fit.isStructure)
 
         # Clear list and get out if current fitId is None
         if activeFitID is None and self.lastFitId is not None:
@@ -434,3 +435,52 @@ class ProjectedView(d.Display):
             return ' ({})'.format(amount) if amount else None
         else:
             return None
+
+
+class ProjectedPanel(wx.Panel):
+    """The Projected tab: the share of its own speed the fit moves at while the projected fits
+    shoot it (the Recharge rates panel's incoming damage, service.appliedDamage.getIncomingDamage)
+    above the list of projected items."""
+
+    def __init__(self, parent):
+        wx.Panel.__init__(self, parent)
+        import gui.mainFrame
+        from service import appliedDamage
+        self.mainFrame = gui.mainFrame.MainFrame.getInstance()
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        speedLabel = wx.StaticText(self, label=_t('Own speed (%):'))
+        row.Add(speedLabel, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT | wx.RIGHT, 4)
+        self.speed = wx.SpinCtrl(self, min=0, max=100, initial=int(round(appliedDamage.ownSpeedFactor() * 100)))
+        tip = _t('The share of its maximum velocity this fit moves at, straight across, while the projected fits '
+                 'shoot it from their projection range (standing still). Projected webs, target painters and '
+                 'scramblers act on it. The Recharge rates panel shows the incoming damage.')
+        speedLabel.SetToolTip(tip)
+        self.speed.SetToolTip(tip)
+        row.Add(self.speed, 0, wx.ALIGN_CENTER_VERTICAL)
+        sizer.Add(row, 0, wx.TOP | wx.BOTTOM, 3)
+        self.view = ProjectedView(self)
+        sizer.Add(self.view, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+        self._pending = None
+        self.speed.Bind(wx.EVT_SPINCTRL, self.onChange)
+        self.speed.Bind(wx.EVT_TEXT, self.onChange)
+
+    def onChange(self, event):
+        event.Skip()
+        # Spinning fires many events: apply the last one
+        if self._pending is not None:
+            self._pending.Stop()
+        self._pending = wx.CallLater(300, self.apply)
+
+    def apply(self):
+        self._pending = None
+        from service import appliedDamage
+        appliedDamage.setOwnSpeedFactor(self.speed.GetValue() / 100)
+        fitID = self.mainFrame.getActiveFit()
+        if fitID is not None:
+            # The speed doesn't change the fit's own calculation: no recalc
+            wx.PostEvent(self.mainFrame, GE.FitChanged(fitIDs=(fitID,)))
+
+    def getTabExtraText(self):
+        return self.view.getTabExtraText()

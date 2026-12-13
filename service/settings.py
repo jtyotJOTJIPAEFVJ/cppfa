@@ -592,6 +592,9 @@ class ModuleOptimizerSettings:
             # speed it moves at (%, fully transversal)
             'distance': 10000.0,
             'targetSpeed': 100.0,
+            # Incoming damage (Projected tab's fits shooting the fit): the share of its own speed the fit moves
+            # at (%, fully transversal)
+            'ownSpeed': 100.0,
             # Applied damage goal: don't propose polarized weapons
             'excludePolarized': False,
             'results': 10,

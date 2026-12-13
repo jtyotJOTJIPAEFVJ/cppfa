@@ -24,6 +24,7 @@ from . import fitEwarStats
 from . import fitRemoteReps
 from . import fitShieldRegen
 from . import fitCapacitor
+from . import fitTankTime
 from . import fitMobility
 from . import fitWarpTime
 from . import fitLockTime

@@ -66,6 +66,11 @@ class ResistancesViewFull(StatsView):
         headerContentSizer.Add(self.labelEhp, 0)
         headerPanel.GetParent().AddToggleItem(self.labelEhp)
 
+        # Under the Projected tab's fire (service.tankSim; empty without an attacker)
+        self.labelEhpSim = wx.StaticText(headerPanel, wx.ID_ANY, "")
+        headerContentSizer.Add(self.labelEhpSim, 0)
+        headerPanel.GetParent().AddToggleItem(self.labelEhpSim)
+
         stCls = wx.StaticText(headerPanel, wx.ID_ANY, ")")
 
         headerPanel.GetParent().AddToggleItem(stCls)
@@ -162,6 +167,11 @@ class ResistancesViewFull(StatsView):
             box.Add(lbl, 0, wx.ALIGN_CENTER)
 
             setattr(self, "labelResistance%sEhp" % tankType.capitalize(), lbl)
+            if tankType != "damagePattern":
+                # What the layer took in under the Projected tab's fire (hidden without an attacker)
+                lbl = wx.StaticText(contentPanel, wx.ID_ANY, "")
+                box.Add(lbl, 0, wx.ALIGN_CENTER)
+                setattr(self, "labelResistance%sSimEhp" % tankType.capitalize(), lbl)
             sizerResistances.Add(box, wx.GBPosition(row, col), wx.GBSpan(1, 1), wx.ALIGN_CENTER)
             row += 1
             col = 0
@@ -215,6 +225,7 @@ class ResistancesViewFull(StatsView):
                 lbl.SetLabel("0")
 
         self.labelEhp.SetLabel("%s" % formatAmount(total, 3, 0, 9))
+        self.refreshSim(fit)
         if self.showEffective:
             self.stEff.SetLabel("(" + _t("Effective HP: "))
             self.labelEhp.SetToolTip(wx.ToolTip(_t("Effective: %d HP") % total))
@@ -235,6 +246,62 @@ class ResistancesViewFull(StatsView):
                 lbl.SetValue(0)
 
         self.layoutIfNeeded()
+
+    # Seconds the tank simulation runs for the brackets
+    SIM_DURATION = 600
+
+    def refreshSim(self, fit):
+        """Under the fire of the Projected tab's fits (service.tankSim, real volleys), what each
+        layer took in before the fit died or the simulation ended: its HP plus what was repaired
+        on it (local repairers, passive shield regeneration, remote repairs), in the table's unit;
+        the header adds the total and how long the fit lived."""
+        from service.tankSim import LAYERS, simulate
+        result = simulate(fit, duration=self.SIM_DURATION) if fit is not None else None
+        if result is None:
+            for tankType in LAYERS:
+                lbl = getattr(self, "labelResistance%sSimEhp" % tankType.capitalize())
+                lbl.SetLabel("")
+                lbl.SetToolTip(None)
+                lbl.Hide()
+            self.labelEhpSim.SetLabel("")
+            self.labelEhpSim.SetToolTip(None)
+            self.headerPanel.Layout()
+            return
+        unit = "EHP" if self.showEffective else "HP"
+        lived = result.death if result.death is not None else result.duration
+        total = 0
+        for tankType in LAYERS:
+            factor = fit.ehp[tankType] / fit.hp[tankType] if self.showEffective and fit.hp[tankType] else 1
+            value = result.tanked(tankType) * factor
+            total += value
+            lbl = getattr(self, "labelResistance%sSimEhp" % tankType.capitalize())
+            lbl.SetLabel("({})".format(formatAmount(value, 3, 0, 9)))
+            lbl.SetToolTip(wx.ToolTip(_t(
+                "{layer} under the Projected tab's fire, over {time}: {value:.0f} {unit}\n"
+                "{hp:.0f} HP + {repaired:.0f} HP repaired; {damage:.0f} HP of damage taken").format(
+                    layer=_t(tankType.capitalize()), time=formatTime(lived), value=value, unit=unit,
+                    hp=result.hp[tankType], repaired=result.repaired[tankType], damage=result.damage[tankType])))
+            lbl.Show()
+        if result.death is not None:
+            outcome = formatTime(result.death)
+            summary = _t("Dies after {}").format(outcome)
+        else:
+            outcome = formatTime(result.duration) + "+"
+            summary = _t("Alive after {} (shield {:.0%}, armor {:.0%}, hull {:.0%}, capacitor {:.0%})").format(
+                formatTime(result.duration),
+                *(getattr(result, layer)[-1] / result.hp[layer] if result.hp[layer] else 0 for layer in LAYERS),
+                result.cap[-1] / result.capCapacity if result.capCapacity else 0)
+        self.labelEhpSim.SetLabel(" ({}, {})".format(formatAmount(total, 3, 0, 9), outcome))
+        self.labelEhpSim.SetToolTip(wx.ToolTip("{}\n{}\n{}".format(
+            _t("Under fire from: {}").format(", ".join(result.attackers)),
+            summary,
+            _t("{:.0f} {} taken in: HP plus repairs (Graphs: Tank over Time)").format(total, unit))))
+        self.headerPanel.Layout()
+
+
+def formatTime(seconds):
+    seconds = int(round(seconds))
+    return "{}:{:02d}".format(seconds // 60, seconds % 60)
 
 
 ResistancesViewFull.register()

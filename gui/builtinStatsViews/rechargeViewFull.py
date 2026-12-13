@@ -63,49 +63,56 @@ class RechargeViewFull(StatsView):
 
         self.panel = contentPanel
         self.headerPanel = headerPanel
-        sizerTankStats = wx.FlexGridSizer(3, 5, 0, 0)
-        for i in range(4):
-            sizerTankStats.AddGrowableCol(i + 1)
-
+        sizerTankStats = wx.GridBagSizer()
         contentSizer.Add(sizerTankStats, 0, wx.EXPAND, 0)
 
-        # Add an empty label first for correct alignment.
-        sizerTankStats.Add(wx.StaticText(contentPanel, wx.ID_ANY, ""), 0)
+        # Columns: 0 the row icons, 1 passive shield, 2 shield boost, 3 armor repair, 4 hull repair
         toolTipText = {
             "shieldPassive": _t("Passive shield recharge"),
             "shieldActive": _t("Active shield boost"),
             "armorActive": _t("Armor repair amount"),
             "hullActive": _t("Hull repair amount")}
-        for tankType in ("shieldPassive", "shieldActive", "armorActive", "hullActive"):
+        for col, tankType in enumerate(("shieldPassive", "shieldActive", "armorActive", "hullActive"), 1):
             bitmap = BitmapLoader.getStaticBitmap("%s_big" % tankType, contentPanel, "gui")
             tooltip = wx.ToolTip(toolTipText[tankType])
             bitmap.SetToolTip(tooltip)
-            sizerTankStats.Add(bitmap, 0, wx.ALIGN_CENTER)
+            sizerTankStats.Add(bitmap, wx.GBPosition(0, col), wx.GBSpan(1, 1), wx.ALIGN_CENTER)
+
+        def addValue(row, col, name, span=1, unit=True):
+            lbl = wx.StaticText(contentPanel, wx.ID_ANY, "0.0", style=wx.ALIGN_RIGHT)
+            setattr(self, "labelTank%s" % name, lbl)
+            box = wx.BoxSizer(wx.HORIZONTAL)
+            box.Add(lbl, 0, wx.EXPAND)
+            if unit:
+                unitlbl = wx.StaticText(contentPanel, wx.ID_ANY, " EHP/s")
+                setattr(self, "unitLabelTank%s" % name, unitlbl)
+                box.Add(unitlbl, 0, wx.EXPAND)
+            sizerTankStats.Add(box, wx.GBPosition(row, col), wx.GBSpan(1, span), wx.ALIGN_CENTER)
 
         toolTipText = {
             "reinforced": _t("Reinforced"),
             "sustained": _t("Sustained")}
-        for stability in ("reinforced", "sustained"):
+        for row, stability in enumerate(("reinforced", "sustained"), 1):
             bitmap = BitmapLoader.getStaticBitmap("regen%s_big" % stability.capitalize(), contentPanel, "gui")
             tooltip = wx.ToolTip(toolTipText[stability])
             bitmap.SetToolTip(tooltip)
-            sizerTankStats.Add(bitmap, 0, wx.ALIGN_CENTER)
-            for tankType in ("shieldPassive", "shieldActive", "armorActive", "hullActive"):
+            sizerTankStats.Add(bitmap, wx.GBPosition(row, 0), wx.GBSpan(1, 1), wx.ALIGN_CENTER)
+            for col, tankType in enumerate(("shieldPassive", "shieldActive", "armorActive", "hullActive"), 1):
                 if stability == "reinforced" and tankType == "shieldPassive":
-                    sizerTankStats.Add(wx.StaticText(contentPanel, wx.ID_ANY, ""))
                     continue
+                addValue(row, col, stability.capitalize() + tankType[0].capitalize() + tankType[1:])
 
-                tankTypeCap = tankType[0].capitalize() + tankType[1:]
-                lbl = wx.StaticText(contentPanel, wx.ID_ANY, "0.0", style=wx.ALIGN_RIGHT)
-                setattr(self, "labelTank%s%s" % (stability.capitalize(), tankTypeCap), lbl)
-                box = wx.BoxSizer(wx.HORIZONTAL)
-                box.Add(lbl, 0, wx.EXPAND)
+        # Damage the Projected tab's fits apply to each layer (hidden when none deals damage); the shield's
+        # spans both shield columns. In the unit of the rows above, which the narrow columns leave no room to repeat
+        self.bitmapIncoming = BitmapLoader.getStaticBitmap("turret_big", contentPanel, "gui")
+        self.bitmapIncoming.SetToolTip(wx.ToolTip(_t("Incoming damage from the fits in the Projected tab")))
+        sizerTankStats.Add(self.bitmapIncoming, wx.GBPosition(3, 0), wx.GBSpan(1, 1), wx.ALIGN_CENTER)
+        addValue(3, 1, "IncomingShield", span=2, unit=False)
+        addValue(3, 3, "IncomingArmor", unit=False)
+        addValue(3, 4, "IncomingHull", unit=False)
 
-                unitlbl = wx.StaticText(contentPanel, wx.ID_ANY, " EHP/s")
-                setattr(self, "unitLabelTank%s%s" % (stability.capitalize(), tankTypeCap), unitlbl)
-                box.Add(unitlbl, 0, wx.EXPAND)
-
-                sizerTankStats.Add(box, 0, wx.ALIGN_CENTRE)
+        for col in range(1, 5):
+            sizerTankStats.AddGrowableCol(col)
 
         contentPanel.Layout()
 
@@ -157,7 +164,60 @@ class RechargeViewFull(StatsView):
             label.SetLabel("0")
 
         label.SetToolTip(wx.ToolTip("%.3f" % value))
+        self.refreshIncoming(fit, unit)
         self.layoutIfNeeded()
+
+    def refreshIncoming(self, fit, unit):
+        """Damage the Projected tab's fits apply to each layer, as negative HP/s, or EHP/s converted with
+        the fit's damage pattern like the repairs above it, so that per layer the two compare
+        (service.appliedDamage.getIncomingDamage)."""
+        from service.appliedDamage import getIncomingDamage
+        incoming = getIncomingDamage(fit) if fit is not None else None
+        shown = incoming is not None
+        self.bitmapIncoming.Show(shown)
+        for layer in ("shield", "armor", "hull"):
+            lbl = getattr(self, "labelTankIncoming%s" % layer.capitalize())
+            lbl.Show(shown)
+            if not shown:
+                continue
+            factor = self.layerFactor(fit, layer)
+            amount = incoming.layers[layer].applied * factor
+            text = "{:.1f}".format(amount) if amount < 1000 else formatAmount(amount, 3, 0, 9)
+            lbl.SetLabel("{}{}".format("\u2212" if amount else "", text))
+            lbl.SetToolTip(self.incomingToolTip(fit, incoming, layer, factor, unit))
+        self.panel.Layout()
+
+    def layerFactor(self, fit, layer):
+        """Raw HP (or HP/s) to the table's unit: the layer's resist multiplier against the fit's
+        damage pattern in EHP mode, 1 in HP mode."""
+        if not self.effective:
+            return 1.0
+        hp = fit.hp.get(layer, 0)
+        return fit.ehp[layer] / hp if hp else 1.0
+
+    @staticmethod
+    def incomingToolTip(fit, incoming, layer, factor, unit):
+        part = incoming.layers[layer]
+        lines = [_t("{}: {:.1f}{} incoming").format(_t(layer.capitalize()), part.applied * factor, unit),
+                 _t("{:.1f} HP/s applied of {:.1f} raw DPS").format(part.applied, part.raw)]
+        lines.append(_t("resists: {:.3f}x, application: {:.3f}x").format(part.resistShare, part.applicationShare))
+        for attacker in incoming.attackers:
+            distance = "{:.1f} km".format(attacker.distance / 1000) if attacker.distance is not None else _t("no range")
+            lines.append("  {}{} ({}): {:.1f} HP/s".format(
+                attacker.name, " x{}".format(attacker.amount) if attacker.amount > 1 else "", distance,
+                attacker.layers[layer].applied))
+        # Repairs minus incoming, in the table's unit (the repairs are raw HP/s here)
+        incomingAmount = part.applied * factor
+        nets = []
+        for name, tank in ((_t("reinforced"), fit.tank), (_t("sustained"), fit.sustainableTank)):
+            repair = tank["{}Repair".format(layer)]
+            if layer == "shield":
+                repair += tank["passiveShield"]
+            nets.append("{} {:+.1f}".format(name, repair * factor - incomingAmount))
+        lines.append(_t("net{}: {}").format(unit, ", ".join(nets)))
+        lines.append(_t("you: {:.0f} m/s ({:.0f}% speed), signature {:.0f} m").format(
+            incoming.speed, incoming.speedFactor * 100, incoming.sigRadius))
+        return "\n".join(lines)
 
 
 RechargeViewFull.register()

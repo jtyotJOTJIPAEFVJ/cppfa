@@ -29,7 +29,7 @@ from gui.builtinAdditionPanes.droneView import DroneView
 from gui.builtinAdditionPanes.fighterView import FighterView
 from gui.builtinAdditionPanes.implantView import ImplantView
 from gui.builtinAdditionPanes.notesView import NotesView
-from gui.builtinAdditionPanes.projectedView import ProjectedView
+from gui.builtinAdditionPanes.projectedView import ProjectedPanel
 from gui.builtinAdditionPanes.targetView import TargetPanel
 from gui.chrome_tabs import ChromeNotebook
 from gui.toggle_panel import TogglePanel
@@ -79,7 +79,7 @@ class AdditionsPane(TogglePanel):
         self.booster = BoosterView(self.notebook)
         self.notebook.AddPage(self.booster, _t("Boosters"), image=boosterImg, closeable=False)
 
-        self.projectedPage = ProjectedView(self.notebook)
+        self.projectedPage = ProjectedPanel(self.notebook)
         self.notebook.AddPage(self.projectedPage, _t("Projected"), image=projectedImg, closeable=False)
 
         self.gangPage = CommandView(self.notebook)

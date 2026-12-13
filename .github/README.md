@@ -42,7 +42,12 @@ Everything else is pyfa as it is upstream; the branch `cppfa` is kept rebased on
   and rig slots (empty ones included); `gui/builtinContextMenus/moduleOptimize.py`.
 - **The Target tab** at the bottom of the main window (`gui/builtinAdditionPanes/targetView.py`):
   like the Projected tab, a fit's targets (other fits or target profiles), one enabled at a
-  time; the applied damage goal shoots at it.
+  time; the applied damage goal shoots at it, and the Firepower panel shows the damage applied to it.
+- **Incoming damage:** the Recharge rates panel shows the damage the fits in the Projected tab
+  apply to each tank layer, against the fit's repairs; the Projected tab sets the fit's own speed.
+  A tank simulation (`service/tankSim.py`) runs the fit under that fire, cycling its repairers and
+  capacitor boosters as needed: the Resistances panel shows what each layer took in and how long
+  the fit lives, and the graph "Tank over Time" plots its layers and capacitor.
 - **The optimizer dialog** (`gui/moduleOptimizerDialog.py`): goal and constraints, progress and
   cancel, the options found with their stats and price, and applying one to the fit as a single
   undoable step (`gui/fitCommands/gui/localModule/optimizerApply.py`).
